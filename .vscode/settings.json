@@ -1,0 +1,7 @@
+{
+    "java.project.referencedLibraries": [
+        "lib/**/*.jar",
+        "libs/jsoup-1.22.2.jar",
+        "libs/gson-2.14.0.jar"
+    ]
+}
