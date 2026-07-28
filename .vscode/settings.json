@@ -2,6 +2,9 @@
     "java.project.referencedLibraries": [
         "lib/**/*.jar",
         "libs/jsoup-1.22.2.jar",
-        "libs/gson-2.14.0.jar"
+        "libs/gson-2.14.0.jar",
+        "libs/lucene-analysis-common-9.9.1.jar",
+        "libs/lucene-core-9.9.1.jar",
+        "libs/lucene-queryparser-9.9.1.jar"
     ]
 }

@@ -1,96 +1,119 @@
 package crawler;
 
+import model.ParsedDocument;
+import parser.HtmlParser;
+import utils.DocumentWriter;
 import org.jsoup.Jsoup;
 import org.jsoup.nodes.Document;
 import org.jsoup.nodes.Element;
 import org.jsoup.select.Elements;
 
-import model.ParsedDocument;
-import parser.HtmlParser;
-
 import java.io.IOException;
 import java.util.HashSet;
-import java.util.LinkedList;
 import java.util.List;
+import java.util.LinkedList;
 import java.util.Queue;
 import java.util.Set;
 
 public class Crawler {
-    private final HtmlParser parser = new HtmlParser();
-    // A record is an immutable data class. It automatically creates constructor and getter methods.
+
     private record UrlDepthPair(String url, int depth) {}
+    
+    private final HtmlParser parser = new HtmlParser();
 
     public void startCrawling(List<String> seedUrls, int maxDepth) {
-        Queue<UrlDepthPair> queue = new LinkedList<>();
-        Set<String> visited = new HashSet<>();
+        DocumentWriter documentWriter = null;
+        
+        try {
+            // 1. Open the file stream ONCE
+            documentWriter = new DocumentWriter("data/pages.jsonl");
+            
+            Queue<UrlDepthPair> queue = new LinkedList<>();
+            Set<String> visited = new HashSet<>();
 
-        // Initialize the BFS queue with ALL seed URLs at depth 0
-        for (String seed : seedUrls) {
-            // Clean up any trailing spaces from the text file
-            String cleanSeed = seed.trim(); 
-            if (!cleanSeed.isEmpty()) {
-                queue.add(new UrlDepthPair(cleanSeed, 0));
-                visited.add(cleanSeed);
-            }
-        }
-
-        while (!queue.isEmpty()) {
-            // Java's poll() is equivalent to C++'s front() followed by pop(). It retrieves and removes the head.
-            UrlDepthPair current = queue.poll(); 
-            String currentUrl = current.url();
-            int currentDepth = current.depth();
-
-            // 1. Boundary Check
-            if (currentDepth > maxDepth) {
-                continue; 
+            // 2. Load all seeds into the queue at Depth 0
+            for (String seed : seedUrls) {
+                String cleanSeed = seed.trim();
+                if (!cleanSeed.isEmpty()) {
+                    queue.add(new UrlDepthPair(cleanSeed, 0));
+                    visited.add(cleanSeed);
+                }
             }
 
-            try {
-                System.out.println("Crawling [Depth " + currentDepth + "]: " + currentUrl);
-                Document doc = Jsoup.connect(currentUrl).get();
+            // 3. The BFS Engine
+            while (!queue.isEmpty()) {
+                UrlDepthPair current = queue.poll();
+                String currentUrl = current.url();
+                int currentDepth = current.depth();
 
-                // --> NEW: Parse the document
-                ParsedDocument parsedDoc = parser.parse(doc, currentUrl);
-                System.out.println("   Parsed: " + parsedDoc.title() + " (" + parsedDoc.content().length() + " chars)");
-
-                if (currentDepth < maxDepth) {
-                    extractAndEnqueueLinks(doc, currentDepth, queue, visited);
+                if (currentDepth > maxDepth) {
+                    continue;
                 }
 
-            } catch (IOException e) {
-                // Why catch? In the real world, servers timeout, pages get deleted (404), or connections drop.
-                // If we don't catch this, one broken link crashes the entire BFS.
-                System.out.println("Failed to fetch " + currentUrl + " - " + e.getMessage());
+                try {
+                    System.out.println("Crawling [Depth " + currentDepth + "]: " + currentUrl);
+                    Document doc = Jsoup.connect(currentUrl).get();
+
+                    // Parse HTML into our clean DTO
+                    ParsedDocument parsedDoc = parser.parse(doc, currentUrl);
+                    System.out.println("   Parsed: " + parsedDoc.title() + " (" + parsedDoc.content().length() + " chars)");
+                    
+                    // Write to the JSONL file immediately
+                    documentWriter.writeDocument(parsedDoc);
+
+                    // Only extract edges if we haven't hit the max depth
+                    if (currentDepth < maxDepth) {
+                        extractAndEnqueueLinks(doc, currentDepth, queue, visited);
+                    }
+
+                } catch (IOException e) {
+                    System.out.println("Failed to fetch " + currentUrl + " - " + e.getMessage());
+                }
+            }
+
+        } catch (IOException e) {
+            System.out.println("Crawler initialization failed: Could not open DocumentWriter. " + e.getMessage());
+        } finally {
+            // 4. Guarantee the file is closed and saved, even if the crawler crashes
+            if (documentWriter != null) {
+                try {
+                    documentWriter.close();
+                    System.out.println("Crawling complete. DocumentWriter closed safely.");
+                } catch (IOException e) {
+                    System.out.println("Failed to close DocumentWriter.");
+                }
             }
         }
     }
 
     private void extractAndEnqueueLinks(Document doc, int currentDepth, Queue<UrlDepthPair> queue, Set<String> visited) {
-        // Change 1: Select only links that are INSIDE a <p> tag
+        // Target only links inside paragraphs
         Elements links = doc.select("p a[href]");
-        
-        int linksAdded = 0; // Change 2: Counter for out-degree limit
+        int linksAdded = 0;
 
         for (Element link : links) {
             if (linksAdded >= 15) {
-                break; // Stop after finding 15 valid links
+                break;
             }
 
             String nextUrl = link.attr("abs:href");
 
+            // Normalize (remove fragments)
             int hashIndex = nextUrl.indexOf("#");
             if (hashIndex != -1) {
                 nextUrl = nextUrl.substring(0, hashIndex);
             }
 
+            // Domain confinement
             if (!nextUrl.startsWith("https://en.wikipedia.org/wiki/")) {
                 continue;
             }
 
+            // Add to queue if unvisited
             if (!visited.contains(nextUrl)) {
                 visited.add(nextUrl);
                 queue.add(new UrlDepthPair(nextUrl, currentDepth + 1));
-                linksAdded++; // Increment our counter
+                linksAdded++;
             }
         }
     }
